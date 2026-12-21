@@ -25,7 +25,7 @@ button:disabled{opacity:.5;cursor:default}
 main{flex:1;overflow-y:auto;padding:12px max(12px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
 #chat{max-width:900px;margin:0 auto}
 .kosong{text-align:center;margin:18vh auto 0;max-width:340px;line-height:1.6;color:#54656f}
-.row{display:flex;margin-top:3px;content-visibility:auto;contain-intrinsic-size:auto 60px}
+.row{display:flex;margin-top:3px}
 .row.ganti{margin-top:10px}
 .row.saya{justify-content:flex-end}
 .bubble{max-width:85%;background:#fff;border-radius:8px;padding:6px 9px 4px;box-shadow:0 1px 1px rgba(11,20,26,.13)}
@@ -36,6 +36,7 @@ main{flex:1;overflow-y:auto;padding:12px max(12px,env(safe-area-inset-right)) ca
 .jam{font-size:11px;color:#667781;text-align:right;margin-top:2px}
 .tgl,.sistem{display:table;margin:14px auto 6px;background:#fff;color:#54656f;font-size:12.5px;padding:5px 12px;border-radius:8px;text-align:center;box-shadow:0 1px 1px rgba(11,20,26,.13)}
 .sistem{background:#fff3c4;margin-top:8px;max-width:90%}
+.muat{display:block;margin:10px auto}
 mark{background:#ffe066;border-radius:2px}
 .aktif .bubble{outline:3px solid #f59e0b}
 @media(min-width:700px){.bubble{max-width:65%}}
@@ -66,7 +67,7 @@ mark{background:#ffe066;border-radius:2px}
 const SAYA = 'dika';
 const $ = id => document.getElementById(id);
 const main = $('main'), chat = $('chat'), cari = $('cari');
-let pesan = [], hasil = [], posisi = -1, ditandai = [], timer;
+let pesan = [], hasil = [], posisi = -1, timer;
 
 // Tanggal, jam, lalu "]" (iPhone) atau " - " (Android)
 const AWAL = /^\[?(\d{1,4}[\/.\-]\d{1,2}[\/.\-]\d{1,4}),?\s+(\d{1,2}[.:]\d{2}(?:[.:]\d{2})?(?:\s?(?:[ap]\.?m\.?|pagi|siang|sore|malam))?)(?:\]\s*|\s+[-–]\s+)(.*)$/i;
@@ -94,12 +95,14 @@ function labelTanggal(list) {
   const bagian = list.map(p => p.tgl.split(/[\/.\-]/));
   const bulanDulu = bagian.some(b => b[0].length < 3 && +b[1] > 12) &&
                     !bagian.some(b => b[0].length < 3 && +b[0] > 12);
+  const simpan = {};
   list.forEach((p, i) => {
+    if (simpan[p.tgl]) { p.hari = simpan[p.tgl]; return; }
     let [a, b, c] = bagian[i].map(Number);
     if (bagian[i][0].length === 4) [a, c] = [c, a];
     else if (bulanDulu) [a, b] = [b, a];
     const d = new Date(c < 100 ? 2000 + c : c, b - 1, a);
-    p.hari = d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    p.hari = simpan[p.tgl] = d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   });
 }
 
@@ -111,10 +114,28 @@ function el(tag, kelas, teks) {
   return e;
 }
 
-function tampilkan() {
+// Hanya sebagian pesan yang ditampilkan agar hemat memori di HP
+const UKURAN = 300;
+let awal = 0, kata = '';
+
+function tombolMuat(label, mulai, acuan, blok) {
+  const t = el('button', 'muat', label);
+  t.onclick = () => {
+    const p = pesan[acuan];
+    tampilkan(mulai);
+    lompat(p.node, blok);
+  };
+  return t;
+}
+
+function tampilkan(mulai) {
+  awal = Math.max(0, Math.min(mulai, pesan.length - UKURAN));
+  const akhir = Math.min(pesan.length, awal + UKURAN);
+  pesan.forEach(p => p.node = p.isi = null);
   const frag = document.createDocumentFragment();
+  if (awal > 0) frag.append(tombolMuat('Muat pesan sebelumnya', awal - 200, awal, 'start'));
   let hari = '', sebelum = '';
-  for (const p of pesan) {
+  for (const p of pesan.slice(awal, akhir)) {
     if (p.hari !== hari) {
       hari = p.hari; sebelum = '';
       frag.append(el('div', 'tgl', hari));
@@ -132,15 +153,15 @@ function tampilkan() {
       p.node.append(b);
       sebelum = p.nama;
     }
+    if (kata && p.teks.toLowerCase().includes(kata)) sorot(p, kata);
     frag.append(p.node);
   }
+  if (akhir < pesan.length) frag.append(tombolMuat('Muat pesan berikutnya', awal + 200, akhir - 1, 'end'));
   chat.replaceChildren(frag);
 }
 
 function lompat(node, blok) {
   node.scrollIntoView({ block: blok });
-  // diulang karena tinggi pesan di luar layar baru dihitung saat mendekat
-  requestAnimationFrame(() => requestAnimationFrame(() => node.scrollIntoView({ block: blok })));
 }
 
 function sorot(p, q) {
@@ -156,23 +177,23 @@ function sorot(p, q) {
 
 function pindah(n) {
   if (!hasil.length) return;
-  if (hasil[posisi]) hasil[posisi].node.classList.remove('aktif');
   posisi = (n + hasil.length) % hasil.length;
-  hasil[posisi].node.classList.add('aktif');
+  const i = hasil[posisi];
+  tampilkan(i - UKURAN / 2);
+  pesan[i].node.classList.add('aktif');
   $('hitung').textContent = (posisi + 1) + '/' + hasil.length;
-  lompat(hasil[posisi].node, 'center');
+  lompat(pesan[i].node, 'center');
 }
 
 function jalankanCari() {
-  ditandai.forEach(p => { p.isi.textContent = p.teks; p.node.classList.remove('aktif'); });
-  const q = cari.value.trim().toLowerCase();
-  hasil = q ? pesan.filter(p => p.teks.toLowerCase().includes(q)) : [];
-  hasil.forEach(p => sorot(p, q));
-  ditandai = hasil;
+  kata = cari.value.trim().toLowerCase();
+  hasil = [];
+  if (kata) pesan.forEach((p, i) => { if (p.teks.toLowerCase().includes(kata)) hasil.push(i); });
   posisi = -1;
-  $('hitung').textContent = q ? '0/0' : '';
+  $('hitung').textContent = kata ? '0/0' : '';
   $('prev').disabled = $('next').disabled = !hasil.length;
-  pindah(hasil.length - 1); // mulai dari hasil terbaru
+  if (hasil.length) pindah(hasil.length - 1); // mulai dari hasil terbaru
+  else tampilkan(awal);
 }
 
 $('file').addEventListener('change', async e => {
@@ -185,12 +206,12 @@ $('file').addEventListener('change', async e => {
   } catch (err) {
     pesan = [];
   }
-  cari.value = ''; hasil = []; ditandai = []; $('hitung').textContent = '';
+  cari.value = ''; kata = ''; hasil = []; $('hitung').textContent = '';
   const ada = pesan.length > 0;
   ['atas', 'bawah', 'cari'].forEach(id => $(id).disabled = !ada);
   $('prev').disabled = $('next').disabled = true;
   if (ada) {
-    tampilkan();
+    tampilkan(pesan.length);
     const adaSaya = pesan.some(p => p.nama && p.nama.toLowerCase().startsWith(SAYA));
     $('info').textContent = f.name + ' (' + pesan.length + ' pesan)' + (adaSaya ? '' : '. Nama "Dika" tidak ditemukan');
     lompat(chat.lastElementChild, 'end');
@@ -205,8 +226,8 @@ cari.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(j
 cari.addEventListener('keydown', e => { if (e.key === 'Enter') pindah(posisi + (e.shiftKey ? 1 : -1)); });
 $('prev').onclick = () => pindah(posisi - 1);
 $('next').onclick = () => pindah(posisi + 1);
-$('atas').onclick = () => lompat(chat.firstElementChild, 'start');
-$('bawah').onclick = () => lompat(chat.lastElementChild, 'end');
+$('atas').onclick = () => { tampilkan(0); lompat(chat.firstElementChild, 'start'); };
+$('bawah').onclick = () => { tampilkan(pesan.length); lompat(chat.lastElementChild, 'end'); };
 </script>
 </body>
 </html>
