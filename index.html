@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Memblokir semua koneksi jaringan dari halaman ini -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob:; media-src blob:">
 <title>WhatsApp Chat Viewer Lokal</title>
 <meta name="claude:search" content="Penampil chat WhatsApp dari file ekspor .txt, dibaca langsung di browser. Pilih file, baca pesan dalam gelembung chat, cari kata, dan lompat ke atas atau bawah.">
 <style>
@@ -36,6 +36,10 @@ main{flex:1;overflow-y:auto;padding:12px max(12px,env(safe-area-inset-right)) ca
 .jam{font-size:11px;color:#667781;text-align:right;margin-top:2px}
 .tgl,.sistem{display:table;margin:14px auto 6px;background:#fff;color:#54656f;font-size:12.5px;padding:5px 12px;border-radius:8px;text-align:center;box-shadow:0 1px 1px rgba(11,20,26,.13)}
 .sistem{background:#fff3c4;margin-top:8px;max-width:90%}
+.media{display:block;width:240px;max-width:100%;height:240px;object-fit:contain;margin:4px 0}
+.media.stiker{width:140px;height:140px}
+audio.media{height:44px}
+a.media{height:auto;color:#00705a}
 .muat{display:block;margin:10px auto}
 mark{background:#ffe066;border-radius:2px}
 .aktif .bubble{outline:3px solid #f59e0b}
@@ -46,8 +50,8 @@ mark{background:#ffe066;border-radius:2px}
 <div class="app">
 <header>
   <div class="bar">
-    <input type="file" id="file" class="sr" accept=".txt,text/plain">
-    <label for="file" class="pilih">Pilih File .txt</label>
+    <input type="file" id="file" class="sr" multiple>
+    <label for="file" class="pilih">Pilih Chat + Media</label>
     <span id="info">File hanya dibaca di perangkat ini</span>
     <button id="atas" disabled>↑ Atas</button>
     <button id="bawah" disabled>↓ Bawah</button>
@@ -60,7 +64,7 @@ mark{background:#ffe066;border-radius:2px}
   </div>
 </header>
 <main id="main">
-  <div id="chat"><p class="kosong">Tekan <b>Pilih File .txt</b> untuk membuka ekspor chat WhatsApp Anda.</p></div>
+  <div id="chat"><p class="kosong">Tekan <b>Pilih Chat + Media</b>, lalu pilih file .txt beserta semua medianya sekaligus.</p></div>
 </main>
 </div>
 <script>
@@ -128,7 +132,31 @@ function tombolMuat(label, mulai, acuan, blok) {
   return t;
 }
 
+const berkas = new Map();
+let urls = [];
+// Android: "nama.jpg (file terlampir)", iPhone: "<terlampir: nama.jpg>"
+const LAMPIRAN = /<[^<>:\n]+:\s*([^<>\n]+)>|^(.+?\.\w{2,5}) \([^()\n]+\)$/m;
+
+function pasangMedia(p) {
+  const m = p.teks.match(LAMPIRAN);
+  const nama = m && (m[1] || m[2]).trim();
+  const f = nama && berkas.get(nama.toLowerCase());
+  if (!f) return;
+  const eks = nama.split('.').pop().toLowerCase();
+  const jenis = /^(jpe?g|png|gif|webp)$/.test(eks) ? 'img' : /^(mp4|mov|3gp|webm)$/.test(eks) ? 'video'
+              : /^(opus|ogg|m4a|mp3|aac|amr|wav)$/.test(eks) ? 'audio' : 'a';
+  const e = el(jenis, 'media' + (eks === 'webp' ? ' stiker' : ''));
+  const url = URL.createObjectURL(f);
+  urls.push(url);
+  if (jenis === 'a') { e.href = url; e.download = nama; e.textContent = '📄 ' + nama; }
+  else { e.src = url; e.controls = true; e.preload = 'metadata'; e.alt = nama; }
+  p.teks = p.teks.replace(m[0], '').trim(); // nama file diganti medianya
+  p.media = e;
+}
+
 function tampilkan(mulai) {
+  urls.forEach(u => URL.revokeObjectURL(u));
+  urls = [];
   awal = Math.max(0, Math.min(mulai, pesan.length - UKURAN));
   const akhir = Math.min(pesan.length, awal + UKURAN);
   pesan.forEach(p => p.node = p.isi = null);
@@ -148,8 +176,12 @@ function tampilkan(mulai) {
       const saya = p.nama.toLowerCase().startsWith(SAYA);
       p.node = el('div', 'row' + (saya ? ' saya' : '') + (p.nama !== sebelum ? ' ganti' : ''));
       const b = el('div', 'bubble');
+      if (p.asli !== undefined) p.teks = p.asli;
+      p.asli = p.teks;
+      p.media = null;
+      pasangMedia(p);
       p.isi = el('div', 'teks', p.teks);
-      b.append(el('div', 'nama', p.nama), p.isi, el('div', 'jam', p.jam));
+      b.append(el('div', 'nama', p.nama), ...(p.media ? [p.media] : []), p.isi, el('div', 'jam', p.jam));
       p.node.append(b);
       sebelum = p.nama;
     }
@@ -197,8 +229,13 @@ function jalankanCari() {
 }
 
 $('file').addEventListener('change', async e => {
-  const f = e.target.files[0];
-  if (!f) return;
+  const semua = [...e.target.files];
+  if (!semua.length) return;
+  const txt = semua.filter(x => /\.txt$/i.test(x.name));
+  const f = txt.find(x => /chat/i.test(x.name)) || txt[0];
+  if (!f) { $('info').textContent = 'Pilih juga file chat .txt'; e.target.value = ''; return; }
+  berkas.clear();
+  semua.forEach(x => berkas.set(x.name.toLowerCase(), x));
   $('info').textContent = 'Membaca file…';
   try {
     pesan = parse(await f.text());
