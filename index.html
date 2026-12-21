@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Memblokir semua koneksi jaringan dari halaman ini -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>WhatsApp Chat Viewer Lokal</title>
+<meta name="claude:search" content="Penampil chat WhatsApp dari file ekspor .txt, dibaca langsung di browser. Pilih file, baca pesan dalam gelembung chat, cari kata, dan lompat ke atas atau bawah.">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#111b21;background:#efeae2;color-scheme:light}
+.app{display:flex;flex-direction:column;height:100%;height:100dvh}
+header{background:#008069;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;display:flex;flex-direction:column;gap:8px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%;max-width:900px;margin:0 auto}
+button,.pilih{font:inherit;font-size:14px;border:0;border-radius:18px;padding:8px 14px;background:#fff;color:#008069;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #ffd54f;outline-offset:2px}
+.sr{position:absolute;opacity:0;width:1px;height:1px}
+.sr:focus-visible+.pilih{outline:3px solid #ffd54f}
+#info{flex:1;min-width:140px;font-size:13px}
+#cari{flex:1;min-width:150px;font-size:16px;border:0;border-radius:18px;padding:8px 14px}
+#hitung{font-size:13px;min-width:52px;text-align:center}
+main{flex:1;overflow-y:auto;padding:12px max(12px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+#chat{max-width:900px;margin:0 auto}
+.kosong{text-align:center;margin:18vh auto 0;max-width:340px;line-height:1.6;color:#54656f}
+.row{display:flex;margin-top:3px;content-visibility:auto;contain-intrinsic-size:auto 60px}
+.row.ganti{margin-top:10px}
+.row.saya{justify-content:flex-end}
+.bubble{max-width:85%;background:#fff;border-radius:8px;padding:6px 9px 4px;box-shadow:0 1px 1px rgba(11,20,26,.13)}
+.saya .bubble{background:#dcf8c6}
+.nama{font-size:13px;font-weight:600;color:#c2185b}
+.saya .nama{color:#00705a}
+.teks{font-size:15px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+.jam{font-size:11px;color:#667781;text-align:right;margin-top:2px}
+.tgl,.sistem{display:table;margin:14px auto 6px;background:#fff;color:#54656f;font-size:12.5px;padding:5px 12px;border-radius:8px;text-align:center;box-shadow:0 1px 1px rgba(11,20,26,.13)}
+.sistem{background:#fff3c4;margin-top:8px;max-width:90%}
+mark{background:#ffe066;border-radius:2px}
+.aktif .bubble{outline:3px solid #f59e0b}
+@media(min-width:700px){.bubble{max-width:65%}}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="bar">
+    <input type="file" id="file" class="sr" accept=".txt,text/plain">
+    <label for="file" class="pilih">Pilih File .txt</label>
+    <span id="info">File hanya dibaca di perangkat ini</span>
+    <button id="atas" disabled>↑ Atas</button>
+    <button id="bawah" disabled>↓ Bawah</button>
+  </div>
+  <div class="bar">
+    <input type="search" id="cari" placeholder="Cari di chat" aria-label="Cari di chat" disabled>
+    <span id="hitung" aria-live="polite"></span>
+    <button id="prev" aria-label="Hasil sebelumnya" disabled>▲</button>
+    <button id="next" aria-label="Hasil berikutnya" disabled>▼</button>
+  </div>
+</header>
+<main id="main">
+  <div id="chat"><p class="kosong">Tekan <b>Pilih File .txt</b> untuk membuka ekspor chat WhatsApp Anda.</p></div>
+</main>
+</div>
+<script>
+const SAYA = 'dika';
+const $ = id => document.getElementById(id);
+const main = $('main'), chat = $('chat'), cari = $('cari');
+let pesan = [], hasil = [], posisi = -1, ditandai = [], timer;
+
+// Tanggal, jam, lalu "]" (iPhone) atau " - " (Android)
+const AWAL = /^\[?(\d{1,4}[\/.\-]\d{1,2}[\/.\-]\d{1,4}),?\s+(\d{1,2}[.:]\d{2}(?:[.:]\d{2})?(?:\s?(?:[ap]\.?m\.?|pagi|siang|sore|malam))?)(?:\]\s*|\s+[-–]\s+)(.*)$/i;
+
+function parse(isi) {
+  const out = [];
+  const bersih = isi.replace(/[\u200e\u200f\u202a-\u202e\ufeff]/g, '').replace(/[\u00a0\u202f]/g, ' ');
+  for (const baris of bersih.split(/\r\n|\r|\n/)) {
+    const m = baris.match(AWAL);
+    if (m) {
+      const k = m[3].match(/^([^:]{1,60}):(?: (.*))?$/);
+      out.push({ tgl: m[1], jam: m[2], nama: k ? k[1].trim() : null, teks: k ? (k[2] || '') : m[3] });
+    } else if (out.length) {
+      out[out.length - 1].teks += '\n' + baris; // lanjutan pesan multi-baris
+    }
+  }
+  out.forEach(p => p.teks = p.teks.trimEnd());
+  // Pemberitahuan enkripsi ditampilkan sebagai info sistem, bukan pesan
+  out.forEach(p => { if (/^(Messages and calls are end-to-end encrypted|Pesan dan panggilan terenkripsi)/i.test(p.teks)) p.nama = null; });
+  return out;
+}
+
+// Format default DD/MM/YY; beralih ke MM/DD jika datanya jelas begitu
+function labelTanggal(list) {
+  const bagian = list.map(p => p.tgl.split(/[\/.\-]/));
+  const bulanDulu = bagian.some(b => b[0].length < 3 && +b[1] > 12) &&
+                    !bagian.some(b => b[0].length < 3 && +b[0] > 12);
+  list.forEach((p, i) => {
+    let [a, b, c] = bagian[i].map(Number);
+    if (bagian[i][0].length === 4) [a, c] = [c, a];
+    else if (bulanDulu) [a, b] = [b, a];
+    const d = new Date(c < 100 ? 2000 + c : c, b - 1, a);
+    p.hari = d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  });
+}
+
+// Selalu memakai textContent/createElement agar isi chat tidak dijalankan sebagai HTML
+function el(tag, kelas, teks) {
+  const e = document.createElement(tag);
+  if (kelas) e.className = kelas;
+  if (teks !== undefined) e.textContent = teks;
+  return e;
+}
+
+function tampilkan() {
+  const frag = document.createDocumentFragment();
+  let hari = '', sebelum = '';
+  for (const p of pesan) {
+    if (p.hari !== hari) {
+      hari = p.hari; sebelum = '';
+      frag.append(el('div', 'tgl', hari));
+    }
+    if (p.nama === null) {
+      p.node = el('div', 'sistem', p.teks);
+      p.isi = p.node;
+      sebelum = '';
+    } else {
+      const saya = p.nama.toLowerCase().startsWith(SAYA);
+      p.node = el('div', 'row' + (saya ? ' saya' : '') + (p.nama !== sebelum ? ' ganti' : ''));
+      const b = el('div', 'bubble');
+      p.isi = el('div', 'teks', p.teks);
+      b.append(el('div', 'nama', p.nama), p.isi, el('div', 'jam', p.jam));
+      p.node.append(b);
+      sebelum = p.nama;
+    }
+    frag.append(p.node);
+  }
+  chat.replaceChildren(frag);
+}
+
+function lompat(node, blok) {
+  node.scrollIntoView({ block: blok });
+  // diulang karena tinggi pesan di luar layar baru dihitung saat mendekat
+  requestAnimationFrame(() => requestAnimationFrame(() => node.scrollIntoView({ block: blok })));
+}
+
+function sorot(p, q) {
+  const t = p.teks, kecil = t.toLowerCase();
+  let dari = 0, i;
+  p.isi.textContent = '';
+  while ((i = kecil.indexOf(q, dari)) > -1) {
+    p.isi.append(t.slice(dari, i), el('mark', '', t.slice(i, i + q.length)));
+    dari = i + q.length;
+  }
+  p.isi.append(t.slice(dari));
+}
+
+function pindah(n) {
+  if (!hasil.length) return;
+  if (hasil[posisi]) hasil[posisi].node.classList.remove('aktif');
+  posisi = (n + hasil.length) % hasil.length;
+  hasil[posisi].node.classList.add('aktif');
+  $('hitung').textContent = (posisi + 1) + '/' + hasil.length;
+  lompat(hasil[posisi].node, 'center');
+}
+
+function jalankanCari() {
+  ditandai.forEach(p => { p.isi.textContent = p.teks; p.node.classList.remove('aktif'); });
+  const q = cari.value.trim().toLowerCase();
+  hasil = q ? pesan.filter(p => p.teks.toLowerCase().includes(q)) : [];
+  hasil.forEach(p => sorot(p, q));
+  ditandai = hasil;
+  posisi = -1;
+  $('hitung').textContent = q ? '0/0' : '';
+  $('prev').disabled = $('next').disabled = !hasil.length;
+  pindah(hasil.length - 1); // mulai dari hasil terbaru
+}
+
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $('info').textContent = 'Membaca file…';
+  try {
+    pesan = parse(await f.text());
+    labelTanggal(pesan);
+  } catch (err) {
+    pesan = [];
+  }
+  cari.value = ''; hasil = []; ditandai = []; $('hitung').textContent = '';
+  const ada = pesan.length > 0;
+  ['atas', 'bawah', 'cari'].forEach(id => $(id).disabled = !ada);
+  $('prev').disabled = $('next').disabled = true;
+  if (ada) {
+    tampilkan();
+    const adaSaya = pesan.some(p => p.nama && p.nama.toLowerCase().startsWith(SAYA));
+    $('info').textContent = f.name + ' (' + pesan.length + ' pesan)' + (adaSaya ? '' : '. Nama "Dika" tidak ditemukan');
+    lompat(chat.lastElementChild, 'end');
+  } else {
+    chat.replaceChildren(el('p', 'kosong', 'Tidak ada pesan yang terbaca. Pastikan file berupa .txt hasil "Ekspor chat" WhatsApp.'));
+    $('info').textContent = 'Format tidak dikenali';
+  }
+  e.target.value = '';
+});
+
+cari.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(jalankanCari, 250); });
+cari.addEventListener('keydown', e => { if (e.key === 'Enter') pindah(posisi + (e.shiftKey ? 1 : -1)); });
+$('prev').onclick = () => pindah(posisi - 1);
+$('next').onclick = () => pindah(posisi + 1);
+$('atas').onclick = () => lompat(chat.firstElementChild, 'start');
+$('bawah').onclick = () => lompat(chat.lastElementChild, 'end');
+</script>
+</body>
+</html>
